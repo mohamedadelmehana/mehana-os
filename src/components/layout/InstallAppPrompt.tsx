@@ -11,6 +11,14 @@ interface BeforeInstallPromptEvent extends Event {
 const DISMISS_KEY = 'mehana-install-banner-dismissed-at';
 const DISMISS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+let globalDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let globalListenersBound = false;
+const listeners = new Set<() => void>();
+
+function notifyListeners() {
+  listeners.forEach((listener) => listener());
+}
+
 export function isRunningStandalone(): boolean {
   if (typeof window === 'undefined') return false;
   return (
@@ -19,55 +27,90 @@ export function isRunningStandalone(): boolean {
   );
 }
 
-export function isIosSafari(): boolean {
+export function isIosDevice(): boolean {
   if (typeof window === 'undefined') return false;
   const ua = window.navigator.userAgent;
-  const isIos = /iPad|iPhone|iPod/.test(ua);
-  const isWebKit = /WebKit/.test(ua);
-  const isOtherBrowser = /CriOS|FxiOS|OPiOS|EdgiOS/.test(ua);
-  return isIos && isWebKit && !isOtherBrowser;
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1)
+  );
 }
 
+export function isIosSafari(): boolean {
+  if (!isIosDevice()) return false;
+  const ua = window.navigator.userAgent;
+  const isWebKit = /WebKit/.test(ua);
+  const isOtherBrowser = /CriOS|FxiOS|OPiOS|EdgiOS/.test(ua);
+  return isWebKit && !isOtherBrowser;
+}
+
+export function captureInstallPrompt(): void {
+  if (typeof window === 'undefined' || globalListenersBound) return;
+  globalListenersBound = true;
+
+  window.addEventListener('beforeinstallprompt', (e: Event) => {
+    e.preventDefault();
+    globalDeferredPrompt = e as BeforeInstallPromptEvent;
+    notifyListeners();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    globalDeferredPrompt = null;
+    notifyListeners();
+  });
+}
+
+// Bind immediately when this module is imported so early events on /login are never missed.
+captureInstallPrompt();
+
 export function useInstallApp() {
-  const [deferredPrompt, setDeferredPrompt] = React.useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = React.useState<BeforeInstallPromptEvent | null>(
+    () => globalDeferredPrompt
+  );
   const [installed, setInstalled] = React.useState<boolean>(() => isRunningStandalone());
-  const [isIos, setIsIos] = React.useState<boolean>(() => isIosSafari());
+  const [isIos, setIsIos] = React.useState<boolean>(() => isIosDevice());
+  const [isSafariOnIos, setIsSafariOnIos] = React.useState<boolean>(() => isIosSafari());
 
   React.useEffect(() => {
-    setInstalled(isRunningStandalone());
-    setIsIos(isIosSafari());
+    captureInstallPrompt();
 
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
-    const handleAppInstalled = () => {
-      setInstalled(true);
-      setDeferredPrompt(null);
+    const sync = () => {
+      setDeferredPrompt(globalDeferredPrompt);
+      setInstalled(isRunningStandalone());
+      setIsIos(isIosDevice());
+      setIsSafariOnIos(isIosSafari());
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleAppInstalled);
+    sync();
+    listeners.add(sync);
+
+    const mediaQuery = window.matchMedia('(display-mode: standalone)');
+    const handleDisplayMode = () => sync();
+    mediaQuery.addEventListener?.('change', handleDisplayMode);
+
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      listeners.delete(sync);
+      mediaQuery.removeEventListener?.('change', handleDisplayMode);
     };
   }, []);
 
   const promptInstall = React.useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
-    if (!deferredPrompt) return 'unavailable';
-    await deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice;
+    const promptEvent = globalDeferredPrompt ?? deferredPrompt;
+    if (!promptEvent) return 'unavailable';
+    await promptEvent.prompt();
+    const choice = await promptEvent.userChoice;
+    globalDeferredPrompt = null;
     if (choice.outcome === 'accepted') {
       setInstalled(true);
     }
-    setDeferredPrompt(null);
+    notifyListeners();
     return choice.outcome;
   }, [deferredPrompt]);
 
   return {
     installed,
     isIos,
+    isSafariOnIos,
     canInstall: Boolean(deferredPrompt) && !installed,
     promptInstall,
   };
@@ -84,7 +127,7 @@ function wasRecentlyDismissed(): boolean {
 }
 
 export function InstallAppBanner() {
-  const { installed, isIos, canInstall, promptInstall } = useInstallApp();
+  const { installed, isIos, isSafariOnIos, canInstall, promptInstall } = useInstallApp();
   const [dismissed, setDismissed] = React.useState<boolean>(() => wasRecentlyDismissed());
 
   const showAndroid = canInstall && !installed && !dismissed;
@@ -125,6 +168,7 @@ export function InstallAppBanner() {
                 </p>
               ) : (
                 <p className="flex flex-wrap items-center gap-1 text-[11px] leading-relaxed text-muted-foreground">
+                  {isSafariOnIos ? null : 'افتح من Safari أو '}
                   اضغط على <Share className="inline h-3 w-3 text-primary" /> (Share) ثم{' '}
                   <span className="font-medium text-foreground">Add to Home Screen</span>.
                 </p>

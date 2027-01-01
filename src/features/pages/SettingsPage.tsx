@@ -24,7 +24,7 @@ import {
 
 export function SettingsPage() {
   const { user, profile, settings, isConfigured } = useAuth();
-  const { installed, isIos, canInstall, promptInstall } = useInstallApp();
+  const { installed, isIos, isSafariOnIos, canInstall, promptInstall } = useInstallApp();
   const [motivationOn, setMotivationOn] = React.useState<boolean>(() => isMotivationEnabled());
   const [notifPermission, setNotifPermission] = React.useState<NotificationPermission | 'unsupported'>(
     () => getBrowserNotificationPermission()
@@ -241,13 +241,15 @@ export function SettingsPage() {
               </Button>
             ) : isIos && !installed ? (
               <p dir="rtl" className="rounded-lg border border-border bg-surface p-3 text-[11px] leading-relaxed text-muted-foreground">
-                على iPhone/iPad: افتح الموقع من Safari، واضغط على{' '}
-                <Share className="inline h-3 w-3 text-primary" /> ثم اختر{' '}
+                على iPhone/iPad: {isSafariOnIos ? '' : 'يفضّل فتح الموقع من Safari، ثم '}
+                اضغط على <Share className="inline h-3 w-3 text-primary" /> (Share) ثم اختر{' '}
                 <strong className="text-foreground">Add to Home Screen</strong>.
               </p>
             ) : !installed ? (
               <p dir="rtl" className="rounded-lg border border-border bg-surface p-3 text-[11px] leading-relaxed text-muted-foreground">
-                عند فتح التطبيق على الموبايل عبر HTTPS (بعد الرفع بروداكشن)، سيظهر لك خيار التثبيت تلقائياً.
+                لو رسالة التثبيت التلقائية مش ظاهرة، اضغط على قائمة المتصفح (⋮) واختر{' '}
+                <strong className="text-foreground">Install app</strong> أو{' '}
+                <strong className="text-foreground">Add to Home Screen</strong> (تثبيت التطبيق).
               </p>
             ) : null}
           </PanelBody>
